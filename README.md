@@ -1,20 +1,20 @@
 # Escrow API
 
-> Une API REST de séquestre pour encadrer les paiements entre acheteurs et vendeurs.
+> API REST de séquestre pour encadrer les paiements entre acheteurs et vendeurs.
 
-[![Python](https://img.shields.io/badge/Python-API%20backend-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 
-## About the project
+## À propos
 
-Lors d'une transaction à distance, l'acheteur peut payer sans recevoir le bien ou le service attendu. Le vendeur, lui, peut livrer sans être certain d'être payé.
+Dans une transaction à distance, l'acheteur peut payer sans recevoir le bien ou le service attendu. Le vendeur, de son côté, peut livrer sans garantie d'être payé.
 
-Escrow API a pour objectif de servir de tiers de confiance : les fonds sont conservés pendant la transaction, puis libérés au vendeur après confirmation de la réception ou à la suite d'une décision de médiation. En cas de litige, le médiateur peut décider d'une libération des fonds (`RELEASE`) ou d'un remboursement (`REFUND`).
+Escrow API a pour objectif de servir de tiers de confiance : les fonds sont bloqués pendant la transaction, puis libérés au vendeur après confirmation de la réception ou à la suite d'une décision de médiation. En cas de litige, le médiateur peut décider d'une libération (`RELEASE`) ou d'un remboursement (`REFUND`).
 
-**État important :** le dépôt contient actuellement une ébauche de structure, pas une API fonctionnelle. Les parcours décrits ci-dessous représentent le fonctionnement visé ; ils ne sont pas présentés comme déjà implémentés.
+> **État du projet :** le dépôt contient actuellement un squelette, pas une API fonctionnelle. Les parcours, règles métier et exigences de ce README décrivent le MVP visé ; ils ne sont pas présentés comme déjà implémentés.
 
-## How it works
+## Fonctionnement prévu
 
-Le schéma représente le parcours attendu. Il décrit le rôle de l'API dans le processus, pas des routes déjà disponibles.
+Ce parcours décrit le rôle attendu de l'API. Il ne correspond pas à des endpoints actuellement disponibles.
 
 ```mermaid
 sequenceDiagram
@@ -23,18 +23,19 @@ sequenceDiagram
     actor Seller as Vendeur
     actor Mediator as Médiateur
 
-    Buyer->>API: Crée une transaction
-    Buyer->>API: Finance la transaction
-    Note over API: Fonds bloqués jusqu'à l'issue de la transaction
+    Buyer->>API: Crée un escrow
+    Buyer->>API: Demande le financement
+    API-->>Buyer: Attend la confirmation du dépôt
+    Note over API: Le financement est confirmé — fonds bloqués
     API-->>Seller: Transaction financée
-    Seller->>API: Signale la livraison et fournit une preuve
+    Seller->>API: Signale la livraison avec preuve ou code
     API-->>Buyer: Livraison à confirmer
     alt Réception confirmée
         Buyer->>API: Confirme la réception
         API-->>Seller: Fonds libérés
-    else Litige ouvert
+    else Litige ouvert par une partie
         Buyer->>API: Ouvre un litige
-        Mediator->>API: Examine le dossier et tranche
+        Mediator->>API: Examine le dossier et motive sa décision
         alt Décision RELEASE
             API-->>Seller: Fonds libérés
         else Décision REFUND
@@ -43,99 +44,110 @@ sequenceDiagram
     end
 ```
 
-## User roles
+Le dépôt de fonds est destiné à être simulé dans le MVP, sans intégration réelle à un prestataire de paiement (PSP) ou à un opérateur Mobile Money.
 
-| Rôle | Responsabilités prévues |
+## Acteurs et rôles
+
+| Rôle système | Responsabilités prévues |
 | --- | --- |
-| **Buyer — Acheteur** | Créer et financer une transaction, confirmer la réception, annuler avant financement ou ouvrir un litige. |
-| **Seller — Vendeur** | Consulter ses transactions, signaler une livraison avec une preuve ou un code, et ouvrir un litige. |
-| **Mediator — Médiateur** | Consulter les transactions et les journaux d'audit, examiner les litiges et décider de `RELEASE` ou `REFUND`. |
+| **BUYER — Acheteur** | Créer et financer un escrow, confirmer la réception, annuler avant financement ou ouvrir un litige. |
+| **SELLER — Vendeur** | Consulter ses transactions, signaler la livraison avec une preuve ou un code, et ouvrir un litige. |
+| **ADMIN — Médiateur** | Consulter les transactions et les journaux d'audit, examiner les litiges et décider de `RELEASE` ou `REFUND`. |
 
-## Transaction lifecycle
+## Cycle de vie d'une transaction
 
-États et transitions cibles, à confirmer et à implémenter dans le projet :
+États et transitions spécifiés pour le MVP, mais pas encore implémentés dans le dépôt :
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: Transaction créée
-    PENDING --> CANCELLED: Annulation avant financement
-    PENDING --> FUNDED: Fonds reçus
-    FUNDED --> DELIVERED: Livraison signalée
-    DELIVERED --> RELEASED: Réception confirmée
-    FUNDED --> DISPUTED: Litige ouvert
-    DELIVERED --> DISPUTED: Litige ouvert
-    DISPUTED --> RELEASED: Médiation — RELEASE
-    DISPUTED --> REFUNDED: Médiation — REFUND
+    [*] --> CREATED: CREATE — acheteur
+    CREATED --> CANCELLED: CANCEL — acheteur, avant financement
+    CREATED --> FUNDED: FUND — financement confirmé
+    FUNDED --> DELIVERED: DELIVER — vendeur, preuve requise
+    DELIVERED --> RELEASED: RELEASE — réception confirmée par l'acheteur
+    FUNDED --> DISPUTED: DISPUTE — acheteur ou vendeur
+    DELIVERED --> DISPUTED: DISPUTE — acheteur ou vendeur
+    DISPUTED --> RELEASED: RESOLVE_RELEASE — admin
+    DISPUTED --> REFUNDED: RESOLVE_REFUND — admin
+    CANCELLED --> [*]
     RELEASED --> [*]
     REFUNDED --> [*]
-    CANCELLED --> [*]
 ```
 
-Les noms d'état du diagramme sont une proposition de documentation, pas des valeurs vérifiées dans le code actuel.
+Les transitions non prévues doivent être rejetées. Un litige exige un motif et bloque toute libération automatique jusqu'à la décision d'un administrateur.
 
-## Tech stack
+## Règles métier et exigences du MVP
 
-Le stack annoncé pour le projet est :
+Les règles ci-dessous sont des exigences de conception, pas des garanties déjà fournies par le code actuel.
 
-- **Python** et **FastAPI** pour l'API REST ;
-- **PostgreSQL 16** pour la persistance ;
-- **Docker** et **Docker Compose** pour la conteneurisation et l'environnement local.
+- **Parties distinctes :** un utilisateur ne peut pas être à la fois acheteur et vendeur d'une même transaction.
+- **Montants exacts :** stocker les montants en entiers dans l'unité monétaire mineure (par exemple, centimes), jamais en nombres flottants.
+- **Idempotence :** exiger une `Idempotency-Key` pour les mutations d'état financier ; une répétition avec la même clé et la même charge utile doit renvoyer le résultat initial sans retraitement.
+- **Atomicité :** enregistrer le changement d'état et l'entrée du journal d'audit dans une transaction SQL unique.
+- **Concurrence :** empêcher les mises à jour concurrentes incompatibles par verrouillage ou contrôle de version.
 
-La configuration et les dépendances correspondantes ne sont pas encore renseignées dans le dépôt.
+## Stack technique
 
-## Project architecture
+**Stack cible du MVP :**
 
-L'arborescence existante est encore minimale. La structure ci-dessous est **indicative** et décrit une organisation possible, pas la structure actuellement présente :
+- Python 3.12+ et FastAPI ;
+- PostgreSQL 16 ;
+- Docker et Docker Compose.
+
+Les tests automatisés avec `pytest` et `httpx` sont prévus dans le cahier des charges, mais ne sont pas encore configurés dans le dépôt. À ce jour, les fichiers de dépendances présents sont vides ; aucune de ces technologies n'est donc déclarée comme installée ou opérationnelle.
+
+## Architecture du dépôt
+
+Le dépôt contient actuellement cette ébauche de structure ; les fichiers applicatifs listés sont vides :
 
 ```text
 app/
-├── core/       # Configuration et sécurité
-├── db/         # Connexion et session de base de données
-├── models/     # Modèles métier et persistance
-├── routers/    # Routes HTTP de l'API
-└── main.py     # Création de l'application FastAPI
+├── core/
+│   ├── config.py
+│   └── security.py
+├── db/
+│   └── session.py
+├── models/
+│   └── users.py
+├── routers/
+│   └── users.py
+└── main.py
 ```
 
-Le dépôt contient déjà des fichiers correspondant à plusieurs de ces emplacements, mais ils sont vides pour le moment.
+Cette arborescence est un point de départ. Le modèle de transaction, les litiges, les journaux d'audit, les migrations et les tests restent à créer.
 
-## Getting started
+## Démarrage local
 
-Le dépôt ne contient pas encore de fichier `compose.yaml` / `docker-compose.yml`, de `Dockerfile` ou de dépendances renseignées. Il n'existe donc pas encore de commande vérifiable pour démarrer l'application avec Docker Compose.
+Le dépôt ne contient pas encore de `Dockerfile`, de fichier Docker Compose, de dépendances renseignées ni d'application initialisée. Il n'existe donc pas de commande vérifiable pour démarrer le service localement. Les instructions de lancement seront ajoutées avec la configuration exécutable.
 
-Pour le moment, le projet n'est pas exécutable localement à partir du dépôt. Les instructions de lancement seront ajoutées lorsque l'application et sa configuration Docker seront en place.
+## Configuration
 
-## Environment variables
+Aucune variable d'environnement n'est actuellement référencée dans le code ou la configuration. Le fichier `.env` du dépôt est vide ; aucun nom ni valeur de variable n'est spécifié à ce stade. Les secrets ne devront pas être ajoutés au code source lorsque la configuration sera implémentée.
 
-Aucune variable d'environnement n'est actuellement définie dans le code ou la configuration du dépôt. Le fichier `.env` présent est vide ; aucun nom ni valeur n'est donc documenté ici.
+## Documentation de l'API
 
-## API documentation
+L'application FastAPI n'est pas encore initialisée dans `app/main.py` : la documentation interactive n'est donc pas disponible actuellement. Lorsque l'application sera lancée avec la documentation par défaut activée, FastAPI expose habituellement Swagger UI sur `/docs` et le schéma OpenAPI sur `/openapi.json`.
 
-L'application FastAPI n'est pas encore initialisée dans `app/main.py`. Les pages interactives ne sont donc pas disponibles dans l'état actuel du dépôt.
+## Sécurité, audit et fiabilité
 
-Lorsque l'application sera configurée avec la documentation FastAPI activée, les chemins habituels seront `/docs` (Swagger UI) et `/openapi.json` (schéma OpenAPI), sur l'hôte et le port définis pour le serveur.
+Le cahier des charges prévoit une authentification par jeton à durée limitée, un contrôle des rôles et de l'appartenance à la transaction, une validation stricte des entrées, ainsi qu'un journal d'audit en ajout seul. Il demande également la protection des mutations contre les répétitions et les accès concurrents.
 
-## Security & auditability
+Ces mécanismes ne sont pas encore vérifiables dans le dépôt. Le projet ne doit pas être utilisé pour gérer des fonds réels en l'état. L'intégration PSP, l'interface web/mobile et la gestion dynamique de plusieurs devises sont hors périmètre du MVP.
 
-Le séquestre implique des opérations sensibles : authentifier les parties, appliquer leurs permissions, éviter les transitions incompatibles et conserver une trace exploitable des décisions et des changements d'état.
+## État du projet
 
-Ces points font partie des exigences de conception du projet. Aucun mécanisme d'authentification, de gestion des rôles, de journal d'audit ou de traitement transactionnel n'est encore vérifiable dans le code présent. Ils devront être explicitement conçus et testés avant tout usage réel ; ce dépôt ne doit pas être utilisé pour gérer des fonds en production.
+**Phase de démarrage — squelette non fonctionnel.** La structure Python a été amorcée, mais les dépendances, les modèles métier, les routes, les tests et la configuration Docker restent à réaliser. Le périmètre décrit ici constitue le référentiel fonctionnel visé pour le MVP.
 
-## Project status
+## Contribuer
 
-**En démarrage — squelette non fonctionnel.** Le dépôt comporte une première arborescence Python et un descriptif du besoin, mais les fichiers applicatifs, les dépendances et la configuration d'exécution sont vides ou absents. Les fonctionnalités décrites dans ce README correspondent à la cible du projet, et non à des fonctionnalités implémentées.
+Les contributions sont les bienvenues, notamment sur le modèle de données, les transitions d'état, la sécurité et la configuration locale.
 
-## Contributing
+1. Ouvrez une issue pour discuter d'un changement important.
+2. Travaillez sur une branche dédiée avec des changements ciblés.
+3. Dans votre pull request, expliquez le comportement ajouté et les vérifications effectuées.
 
-Les contributions sont les bienvenues, en particulier pour poser les bases du modèle de données, des transitions d'état, des permissions et de la configuration locale.
+Aucune suite de tests ni convention de contribution n'étant configurée pour le moment, décrivez clairement les vérifications manuelles réalisées.
 
-Avant de proposer une modification :
-
-1. Ouvrez une issue pour discuter d'un changement important ou d'une nouvelle fonctionnalité.
-2. Créez une branche dédiée et gardez les changements ciblés.
-3. Décrivez le comportement attendu et les vérifications effectuées dans votre pull request.
-
-Aucune suite de tests ni convention de contribution n'étant encore configurée, indiquez clairement les vérifications manuelles réalisées.
-
----
+## Licence
 
 Aucune licence n'est déclarée dans le dépôt pour le moment.
