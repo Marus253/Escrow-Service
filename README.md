@@ -98,7 +98,7 @@ Compose démarre PostgreSQL 16 et l'API ; le conteneur applique les migrations A
 
 ## Tests
 
-Avec [uv](https://docs.astral.sh/uv/) installé, les tests unitaires et API s'exécutent par défaut sur une base SQLite isolée :
+Avec [uv](https://docs.astral.sh/uv/) installé, les tests de parcours API et de contrôles de sécurité s'exécutent par défaut sur une base SQLite isolée :
 
 ```bash
 uv sync --group dev
@@ -143,7 +143,7 @@ app/
 ├── schemas/    # Validation des entrées et sorties API
 └── main.py
 migrations/     # Configuration et versions Alembic
- tests/         # Fixtures, parcours de séquestre et contrôles de sécurité
+tests/          # Fixtures, parcours de séquestre et contrôles de sécurité
 ```
 
 Les mises à jour de transaction, les écritures d'audit et les enregistrements d'idempotence sont effectués dans la même transaction de base de données. Le verrouillage des lignes protège notamment les changements de solde concurrents sur PostgreSQL. Les mots de passe sont hachés et les jetons d'accès sont signés avec HS256.
