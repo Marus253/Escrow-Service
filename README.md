@@ -1,152 +1,160 @@
 # Escrow API
 
-> API REST de séquestre pour encadrer les paiements entre acheteurs et vendeurs.
+> API REST de démonstration pour encadrer des paiements entre acheteurs et vendeurs avec des fonds fictifs.
 
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 
-## À propos
+## État du projet
 
-Dans une transaction à distance, l'acheteur peut payer sans recevoir le bien ou le service attendu. Le vendeur, de son côté, peut livrer sans garantie d'être payé.
+Le dépôt contient une API FastAPI fonctionnelle pour un MVP de démonstration : inscription et authentification, soldes fictifs, création et suivi d'un séquestre, livraison, libération ou remboursement, litiges et journal d'audit. Les migrations Alembic, la configuration Docker Compose et les tests automatisés sont également présents.
 
-Escrow API a pour objectif de servir de tiers de confiance : les fonds sont bloqués pendant la transaction, puis libérés au vendeur après confirmation de la réception ou à la suite d'une décision de médiation. En cas de litige, le médiateur peut décider d'une libération (`RELEASE`) ou d'un remboursement (`REFUND`).
+**Aucun fonds réel n'est déplacé.** Les crédits de solde sont simulés ; aucun prestataire de paiement (PSP) ni opérateur Mobile Money n'est intégré. Ce projet ne doit pas servir à gérer de l'argent réel ni être déployé en production sans revue et durcissement adaptés.
 
-> **État du projet :** le dépôt contient actuellement un squelette, pas une API fonctionnelle. Les parcours, règles métier et exigences de ce README décrivent le MVP visé ; ils ne sont pas présentés comme déjà implémentés.
-
-## Fonctionnement prévu
-
-Ce parcours décrit le rôle attendu de l'API. Il ne correspond pas à des endpoints actuellement disponibles.
+## Fonctionnement
 
 ```mermaid
 sequenceDiagram
     actor Buyer as Acheteur
     participant API as Escrow API
     actor Seller as Vendeur
-    actor Mediator as Médiateur
+    actor Admin as Administrateur
 
-    Buyer->>API: Crée un escrow
-    Buyer->>API: Demande le financement
-    API-->>Buyer: Attend la confirmation du dépôt
-    Note over API: Le financement est confirmé — fonds bloqués
-    API-->>Seller: Transaction financée
-    Seller->>API: Signale la livraison avec preuve ou code
-    API-->>Buyer: Livraison à confirmer
+    Buyer->>API: Crée un séquestre et le finance
+    Note over API: Le montant fictif est déplacé vers le solde bloqué
+    Seller->>API: Signale la livraison avec preuve
     alt Réception confirmée
         Buyer->>API: Confirme la réception
-        API-->>Seller: Fonds libérés
+        API-->>Seller: Crédit du solde fictif
     else Litige ouvert par une partie
         Buyer->>API: Ouvre un litige
-        Mediator->>API: Examine le dossier et motive sa décision
-        alt Décision RELEASE
-            API-->>Seller: Fonds libérés
-        else Décision REFUND
-            API-->>Buyer: Fonds remboursés
-        end
+        Admin->>API: Motive une décision RELEASE ou REFUND
+        API-->>Buyer: Remboursement ou crédit du vendeur
     end
 ```
 
-Le dépôt de fonds est destiné à être simulé dans le MVP, sans intégration réelle à un prestataire de paiement (PSP) ou à un opérateur Mobile Money.
+Les montants sont des entiers en unité monétaire mineure (`amount_minor`). Les devises prises en charge sont `USD` et `CDF`.
 
-## Acteurs et rôles
+## Rôles et cycle de vie
 
-| Rôle système | Responsabilités prévues |
-| --- | --- |
-| **BUYER — Acheteur** | Créer et financer un escrow, confirmer la réception, annuler avant financement ou ouvrir un litige. |
-| **SELLER — Vendeur** | Consulter ses transactions, signaler la livraison avec une preuve ou un code, et ouvrir un litige. |
-| **ADMIN — Médiateur** | Consulter les transactions et les journaux d'audit, examiner les litiges et décider de `RELEASE` ou `REFUND`. |
-
-## Cycle de vie d'une transaction
-
-États et transitions spécifiés pour le MVP, mais pas encore implémentés dans le dépôt :
+- **BUYER** : crée et finance un séquestre, confirme la réception, l'annule avant financement ou ouvre un litige.
+- **SELLER** : consulte ses transactions, signale la livraison et peut ouvrir un litige.
+- **ADMIN** : consulte les transactions et leurs journaux, puis tranche les litiges par `RELEASE` ou `REFUND`. L'inscription publique ne permet pas de créer un compte administrateur.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> CREATED: CREATE — acheteur
-    CREATED --> CANCELLED: CANCEL — acheteur, avant financement
-    CREATED --> FUNDED: FUND — financement confirmé
-    FUNDED --> DELIVERED: DELIVER — vendeur, preuve requise
-    DELIVERED --> RELEASED: RELEASE — réception confirmée par l'acheteur
-    FUNDED --> DISPUTED: DISPUTE — acheteur ou vendeur
-    DELIVERED --> DISPUTED: DISPUTE — acheteur ou vendeur
-    DISPUTED --> RELEASED: RESOLVE_RELEASE — admin
-    DISPUTED --> REFUNDED: RESOLVE_REFUND — admin
-    CANCELLED --> [*]
-    RELEASED --> [*]
-    REFUNDED --> [*]
+    [*] --> CREATED
+    CREATED --> CANCELLED: annulation par l'acheteur
+    CREATED --> FUNDED: financement fictif
+    FUNDED --> DELIVERED: livraison par le vendeur
+    DELIVERED --> RELEASED: réception confirmée par l'acheteur
+    FUNDED --> DISPUTED: litige par acheteur ou vendeur
+    DELIVERED --> DISPUTED: litige par acheteur ou vendeur
+    DISPUTED --> RELEASED: décision admin RELEASE
+    DISPUTED --> REFUNDED: décision admin REFUND
 ```
 
-Les transitions non prévues doivent être rejetées. Un litige exige un motif et bloque toute libération automatique jusqu'à la décision d'un administrateur.
+Les transitions non prévues sont rejetées. Un litige bloque le règlement jusqu'à la décision d'un administrateur. Les mutations requièrent une clé `Idempotency-Key` : la même clé et la même requête rejouent la réponse initiale ; réutiliser la clé avec une autre requête renvoie une erreur `409`.
 
-## Règles métier et exigences du MVP
+## API
 
-Les règles ci-dessous sont des exigences de conception, pas des garanties déjà fournies par le code actuel.
+La documentation interactive est disponible sur `/docs` et le schéma OpenAPI sur `/openapi.json` lorsque le service tourne. À l'exception de l'inscription, de la connexion et de `/health`, les routes nécessitent un jeton Bearer obtenu via `/auth/token`.
 
-- **Parties distinctes :** un utilisateur ne peut pas être à la fois acheteur et vendeur d'une même transaction.
-- **Montants exacts :** stocker les montants en entiers dans l'unité monétaire mineure (par exemple, centimes), jamais en nombres flottants.
-- **Idempotence :** exiger une `Idempotency-Key` pour les mutations d'état financier ; une répétition avec la même clé et la même charge utile doit renvoyer le résultat initial sans retraitement.
-- **Atomicité :** enregistrer le changement d'état et l'entrée du journal d'audit dans une transaction SQL unique.
-- **Concurrence :** empêcher les mises à jour concurrentes incompatibles par verrouillage ou contrôle de version.
+| Méthode | Route | Description |
+| --- | --- | --- |
+| `GET` | `/health` | Vérifie l'API et la connexion à la base de données. |
+| `POST` | `/auth/register` | Inscrit un acheteur ou un vendeur et crée ses soldes USD/CDF. |
+| `POST` | `/auth/token` | Authentifie l'utilisateur et retourne un jeton d'accès. |
+| `GET` | `/users/me` | Retourne le profil de l'utilisateur connecté. |
+| `GET` | `/balances` | Consulte ses soldes disponibles et bloqués. |
+| `POST` | `/balances/demo-credit` | Ajoute un crédit fictif (désactivé en environnement `production`). |
+| `POST` | `/transactions` | Crée un séquestre. |
+| `GET` | `/transactions` | Liste les séquestres accessibles, avec pagination `limit`/`offset`. |
+| `GET` | `/transactions/{id}` | Consulte un séquestre accessible. |
+| `GET` | `/transactions/{id}/logs` | Consulte son journal d'audit. |
+| `POST` | `/transactions/{id}/fund` | Bloque le montant sur le solde de l'acheteur. |
+| `POST` | `/transactions/{id}/deliver` | Enregistre la livraison et sa référence/preuve. |
+| `POST` | `/transactions/{id}/release` | Libère les fonds au vendeur après livraison. |
+| `POST` | `/transactions/{id}/dispute` | Ouvre un litige avec un motif. |
+| `POST` | `/transactions/{id}/resolve` | Permet à un administrateur de décider `RELEASE` ou `REFUND`, avec motif. |
+| `POST` | `/transactions/{id}/cancel` | Annule un séquestre avant son financement. |
 
-## Stack technique
+Toutes les mutations d'état, y compris le crédit fictif, exigent l'en-tête `Idempotency-Key`. Les routes contrôlent le rôle et l'accès aux transactions ; les montants sont validés comme entiers strictement positifs.
 
-**Stack cible du MVP :**
+## Démarrage avec Docker Compose
 
-- Python 3.12+ et FastAPI ;
-- PostgreSQL 16 ;
-- Docker et Docker Compose.
+Prérequis : Docker avec le plugin Compose.
 
-Les tests automatisés avec `pytest` et `httpx` sont prévus dans le cahier des charges, mais ne sont pas encore configurés dans le dépôt. À ce jour, les fichiers de dépendances présents sont vides ; aucune de ces technologies n'est donc déclarée comme installée ou opérationnelle.
-
-## Architecture du dépôt
-
-Le dépôt contient actuellement cette ébauche de structure ; les fichiers applicatifs listés sont vides :
-
-```text
-app/
-├── core/
-│   ├── config.py
-│   └── security.py
-├── db/
-│   └── session.py
-├── models/
-│   └── users.py
-├── routers/
-│   └── users.py
-└── main.py
+```bash
+cp .env.example .env
 ```
 
-Cette arborescence est un point de départ. Le modèle de transaction, les litiges, les journaux d'audit, les migrations et les tests restent à créer.
+Pour un usage local, les valeurs fournies dans `.env.example` sont des valeurs de développement. Remplacez-les par vos propres valeurs et ne réutilisez jamais ces identifiants en dehors d'un environnement local.
 
-## Démarrage local
+```bash
+docker compose up --build
+```
 
-Le dépôt ne contient pas encore de `Dockerfile`, de fichier Docker Compose, de dépendances renseignées ni d'application initialisée. Il n'existe donc pas de commande vérifiable pour démarrer le service localement. Les instructions de lancement seront ajoutées avec la configuration exécutable.
+Compose démarre PostgreSQL 16 et l'API ; le conteneur applique les migrations Alembic avant de lancer Uvicorn. L'API est alors accessible sur `http://localhost:8000` et sa documentation sur `http://localhost:8000/docs`.
+
+## Tests
+
+Avec [uv](https://docs.astral.sh/uv/) installé, les tests unitaires et API s'exécutent par défaut sur une base SQLite isolée :
+
+```bash
+uv sync --group dev
+uv run pytest -q
+```
+
+La suite comprend aussi un test de concurrence qui nécessite PostgreSQL. Pour lancer la suite dans l'environnement PostgreSQL de test défini par Compose :
+
+```bash
+docker compose --profile test up --build --abort-on-container-exit --exit-code-from integration-tests
+```
 
 ## Configuration
 
-Aucune variable d'environnement n'est actuellement référencée dans le code ou la configuration. Le fichier `.env` du dépôt est vide ; aucun nom ni valeur de variable n'est spécifié à ce stade. Les secrets ne devront pas être ajoutés au code source lorsque la configuration sera implémentée.
+L'application lit les variables d'environnement (ou le fichier `.env`) suivantes :
 
-## Documentation de l'API
+| Variable | Rôle |
+| --- | --- |
+| `ENVIRONMENT` | `development`, `test` ou `production` (défaut : `development`). |
+| `DATABASE_URL` | URL SQLAlchemy ; SQLite est utilisé par défaut pour le développement local, PostgreSQL est configuré par Compose. |
+| `JWT_SECRET_KEY` | Clé secrète requise au démarrage, d'au moins 32 caractères. Utilisez une valeur aléatoire privée. |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | Durée de validité du jeton (défaut : 30 minutes). |
+| `POSTGRES_DB` | Nom de la base PostgreSQL Compose (défaut : `escrow_db`). |
+| `POSTGRES_USER` | Utilisateur PostgreSQL Compose (défaut : `escrow`). |
+| `POSTGRES_PASSWORD` | Mot de passe PostgreSQL Compose ; doit être défini dans `.env`. |
+| `POSTGRES_PORT` | Port hôte PostgreSQL Compose (défaut : `5432`). |
 
-L'application FastAPI n'est pas encore initialisée dans `app/main.py` : la documentation interactive n'est donc pas disponible actuellement. Lorsque l'application sera lancée avec la documentation par défaut activée, FastAPI expose habituellement Swagger UI sur `/docs` et le schéma OpenAPI sur `/openapi.json`.
+En production, l'application refuse SQLite et les crédits fictifs sont désactivés. Cette restriction ne constitue pas à elle seule une garantie de préparation à la production.
 
-## Sécurité, audit et fiabilité
+## Stack et architecture
 
-Le cahier des charges prévoit une authentification par jeton à durée limitée, un contrôle des rôles et de l'appartenance à la transaction, une validation stricte des entrées, ainsi qu'un journal d'audit en ajout seul. Il demande également la protection des mutations contre les répétitions et les accès concurrents.
+- Python 3.12+, FastAPI, Pydantic et SQLAlchemy 2.
+- PostgreSQL 16 pour Compose ; SQLite pour les tests locaux.
+- Alembic pour les migrations ; pytest et httpx pour les tests.
+- Docker multi-stage pour l'exécution de l'API et les tests.
 
-Ces mécanismes ne sont pas encore vérifiables dans le dépôt. Le projet ne doit pas être utilisé pour gérer des fonds réels en l'état. L'intégration PSP, l'interface web/mobile et la gestion dynamique de plusieurs devises sont hors périmètre du MVP.
+```text
+app/
+├── core/       # Configuration, base de données, auth, dépendances, idempotence
+├── models/     # Utilisateurs, soldes, transactions, audit et idempotence
+├── routers/    # Auth, utilisateurs, soldes et transactions
+├── schemas/    # Validation des entrées et sorties API
+└── main.py
+migrations/     # Configuration et versions Alembic
+ tests/         # Fixtures, parcours de séquestre et contrôles de sécurité
+```
 
-## État du projet
+Les mises à jour de transaction, les écritures d'audit et les enregistrements d'idempotence sont effectués dans la même transaction de base de données. Le verrouillage des lignes protège notamment les changements de solde concurrents sur PostgreSQL. Les mots de passe sont hachés et les jetons d'accès sont signés avec HS256.
 
-**Phase de démarrage — squelette non fonctionnel.** La structure Python a été amorcée, mais les dépendances, les modèles métier, les routes, les tests et la configuration Docker restent à réaliser. Le périmètre décrit ici constitue le référentiel fonctionnel visé pour le MVP.
+## Limites
+
+Ce MVP ne comprend pas d'intégration PSP/Mobile Money, d'interface web ou mobile, ni de prise en charge dynamique d'autres devises. Les fonds et les crédits sont fictifs. L'attribution du rôle `ADMIN` nécessite une opération d'administration en base de données et n'est pas exposée par l'inscription publique.
 
 ## Contribuer
 
-Les contributions sont les bienvenues, notamment sur le modèle de données, les transitions d'état, la sécurité et la configuration locale.
-
-1. Ouvrez une issue pour discuter d'un changement important.
-2. Travaillez sur une branche dédiée avec des changements ciblés.
-3. Dans votre pull request, expliquez le comportement ajouté et les vérifications effectuées.
-
-Aucune suite de tests ni convention de contribution n'étant configurée pour le moment, décrivez clairement les vérifications manuelles réalisées.
+Les contributions sont les bienvenues. Pour un changement important, ouvrez d'abord une issue, puis soumettez une pull request décrivant le comportement modifié et les tests exécutés.
 
 ## Licence
 
